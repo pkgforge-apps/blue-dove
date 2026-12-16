@@ -1,4 +1,10 @@
 
+## [0.1.24](https://github.com/pkgforge-apps/blue-dove/compare/v0.1.23...v0.1.24) - 2026-12-16
+
+### Features
+
+- Search the library from its header ([#90](https://github.com/pkgforge-apps/blue-dove/pull/90)) - ([3f5b6bc](https://github.com/pkgforge-apps/blue-dove/commit/3f5b6bce9e3156f28d5080a65c86f21587018336))
+
 ## [0.1.23](https://github.com/pkgforge-apps/blue-dove/compare/v0.1.22...v0.1.23) - 2026-11-22
 
 ### Bug Fixes
