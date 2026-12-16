@@ -20,6 +20,7 @@ use crate::library::{Library, ScanMessage, Track};
 use crate::mpris::{Command, Playback};
 use crate::player::Audio;
 use crate::playlist::Playlists;
+use crate::ui::LibraryRow;
 use crate::waveform;
 
 /// Frames a smoke run draws before it closes the window.
@@ -199,6 +200,10 @@ pub const COMPACT_NAME_HEIGHT: f32 = 18.0;
 /// Name of the tab a file named on the command line plays in.
 const DEFAULT_TAB: &str = "Default";
 
+/// Widget id of the library search box, so Escape can tell which box has the
+/// keyboard when the playlist search is also open.
+pub(crate) const LIBRARY_SEARCH_ID: &str = "blue-dove-library-search";
+
 /// Volume used when the settings have none.
 const DEFAULT_VOLUME: f32 = 0.8;
 
@@ -235,6 +240,8 @@ pub struct View {
     pub filter: String,
     /// Text of the library search box.
     pub library_filter: String,
+    /// Rows of the filtered album list, with the filter they were built for.
+    pub(crate) library_cache: Option<(String, Vec<crate::ui::LibraryRow>)>,
     /// Whether the search box is open.
     pub searching: bool,
     /// Take the keyboard into the search box on the next frame.
@@ -1980,6 +1987,158 @@ impl App {
             .collect()
     }
 
+    /// Every row the album list shows, in drawing order.
+    ///
+    /// The tree is flattened so the list can draw only the rows on screen:
+    /// the rows are built once a frame from indices, and the painting, which
+    /// is the part that costs, happens for the few that are visible.
+    ///
+    /// The music directory's own albums and loose files head the list, with
+    /// no row above them: they are what sits beside the directories, not
+    /// inside one, and a row naming the directory the user picked would only
+    /// indent everything below it.
+    ///
+    /// When the library search box holds text, only matching albums, loose
+    /// files and directories are kept: ancestors of a match stay as context,
+    /// and a directory whose own name matches keeps its whole subtree. The
+    /// filtered rows are cached while the filter stays the same, so painting
+    /// does not search the whole library again on every frame.
+    pub(crate) fn library_rows(&mut self) -> Vec<LibraryRow> {
+        let needle = self.view.library_filter.trim().to_lowercase();
+        if !needle.is_empty()
+            && let Some((cached, rows)) = &self.view.library_cache
+            && cached == &needle
+        {
+            return rows.clone();
+        }
+        let rows = self.build_library_rows(&needle);
+        if !needle.is_empty() {
+            self.view.library_cache = Some((needle, rows.clone()));
+        }
+        rows
+    }
+
+    /// Builds the album list rows for `needle`, which is trimmed and lower
+    /// case and empty when the list is not filtered.
+    fn build_library_rows(&self, needle: &str) -> Vec<LibraryRow> {
+        let filtering = !needle.is_empty();
+        let mut rows = Vec::new();
+        let root = &self.library.root;
+        for &album in &root.albums {
+            if !filtering || self.album_matches(needle, album) {
+                rows.push(LibraryRow::Album { album, depth: 0 });
+            }
+        }
+        for &track in &root.loose {
+            if !filtering || self.track_matches(needle, track) {
+                rows.push(LibraryRow::Loose { track, depth: 0 });
+            }
+        }
+        for directory in self.library.directories() {
+            self.push_directory_rows(&mut rows, directory, 0, needle, false);
+        }
+        rows
+    }
+
+    /// Whether the album at `index` holds a title, artist or track matching
+    /// `needle`.
+    fn album_matches(&self, needle: &str, index: usize) -> bool {
+        let Some(album) = self.library.albums.get(index) else {
+            return false;
+        };
+        matches(needle, &album.title)
+            || matches(needle, &album.artist)
+            || album
+                .tracks
+                .iter()
+                .any(|&track| self.track_matches(needle, track))
+    }
+
+    /// Whether the track at `index` matches `needle` by title, artist or
+    /// album.
+    fn track_matches(&self, needle: &str, index: usize) -> bool {
+        self.library.tracks.get(index).is_some_and(|track| {
+            matches(needle, &track.title)
+                || matches(needle, &track.artist)
+                || matches(needle, &track.album)
+        })
+    }
+
+    /// Adds `directory` and everything under it to `rows`.
+    ///
+    /// While a library search is active, non-matching albums and loose files
+    /// are left out, matching directories stay open so matches inside them
+    /// show, a directory whose own name matches keeps everything under it, and
+    /// a directory with no matches is pruned unless an ancestor matched.
+    fn push_directory_rows(
+        &self,
+        rows: &mut Vec<LibraryRow>,
+        directory: &crate::library::Directory,
+        depth: usize,
+        needle: &str,
+        show_all: bool,
+    ) {
+        if directory.is_empty() {
+            return;
+        }
+        let filtering = !needle.is_empty();
+        let show_all = show_all || (filtering && matches(needle, &directory.name));
+
+        // A directory that only leads to one album is not worth a row of its
+        // own: the album is shown where the directory would be, at the same
+        // depth, so a release does not sit under a directory of the same name.
+        // The album may sit in a subdirectory such as `Disc 1`, so the chain is
+        // followed down to it.
+        if directory.is_pass_through() {
+            for &album in &directory.albums {
+                if !filtering || show_all || self.album_matches(needle, album) {
+                    rows.push(LibraryRow::Album { album, depth });
+                }
+            }
+            for child in &directory.children {
+                if child.is_pass_through() {
+                    self.push_directory_rows(rows, child, depth, needle, show_all);
+                }
+            }
+            return;
+        }
+
+        let collapsed = !filtering && self.is_collapsed(directory);
+        let start = rows.len();
+        rows.push(LibraryRow::Directory {
+            path: directory.path.clone(),
+            name: directory.name.clone(),
+            depth,
+            collapsed,
+            locked: filtering,
+        });
+        if collapsed {
+            return;
+        }
+        for &album in &directory.albums {
+            if !filtering || show_all || self.album_matches(needle, album) {
+                rows.push(LibraryRow::Album {
+                    album,
+                    depth: depth + 1,
+                });
+            }
+        }
+        for &track in &directory.loose {
+            if !filtering || show_all || self.track_matches(needle, track) {
+                rows.push(LibraryRow::Loose {
+                    track,
+                    depth: depth + 1,
+                });
+            }
+        }
+        for child in &directory.children {
+            self.push_directory_rows(rows, child, depth + 1, needle, show_all);
+        }
+        if filtering && !show_all && rows.len() == start + 1 {
+            rows.pop();
+        }
+    }
+
     /// Selects the next or previous row the table shows, and scrolls to it.
     ///
     /// The walk stops at the ends rather than wrapping, which is what a list
@@ -2516,6 +2675,7 @@ impl App {
         });
 
         self.library = library;
+        self.view.library_cache = None;
         self.remap_queue(queue);
         // Textures and decoded pictures are keyed by the content of a cover,
         // so a rescan that names the same ones keeps them: clearing both would
@@ -3131,8 +3291,20 @@ impl App {
     /// Handles the keyboard shortcuts, unless a text box has the focus.
     fn handle_keys(&mut self, ctx: &egui::Context) {
         // Escape belongs to the search box while it is open, and the box may
-        // hold the keyboard, so it is read before the focus check below.
-        if self.view.searching && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+        // hold the keyboard, so it is read before the focus check below. The
+        // library box has its own keyboard: Escape there must not clear the
+        // playlist search the user is not typing in.
+        let library_focused =
+            ctx.memory(|memory| memory.has_focus(egui::Id::unique(LIBRARY_SEARCH_ID)));
+        if library_focused && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+            self.view.library_filter.clear();
+            ctx.memory_mut(|memory| memory.stop_text_input());
+            return;
+        }
+        if self.view.searching
+            && !library_focused
+            && ctx.input(|input| input.key_pressed(egui::Key::Escape))
+        {
             self.close_search();
             // The whole playlist is back, and the row that was picked while
             // the box was open can sit far from where the table was left: it
@@ -3720,6 +3892,214 @@ pub(crate) mod tests {
         let shown = app.visible_tracks();
         assert_eq!(shown.len(), 1, "the album the second track belongs to");
         assert_eq!(app.library.tracks[shown[0]].title, "B");
+    }
+
+    #[test]
+    fn the_library_search_filters_albums_and_loose_tracks() {
+        let mut one = track("One", 1, "Opening");
+        one.directory = PathBuf::new();
+        let mut two = track("Two", 1, "Finale");
+        two.directory = PathBuf::new();
+        let mut loose = track("One", 2, "B-side");
+        loose.directory = PathBuf::new();
+        loose.tagged_album = false;
+        let mut app = App::new(&egui::Context::default(), true, Vec::new());
+        app.library = Library::from_tracks(vec![one, two, loose]);
+
+        app.view.library_filter = " TWO ".to_string();
+        let rows = app.library_rows();
+        assert_eq!(rows.len(), 1);
+        assert!(matches!(rows[0], LibraryRow::Album { album: 1, depth: 0 }));
+
+        app.view.library_filter = "finale".to_string();
+        let rows = app.library_rows();
+        assert_eq!(rows.len(), 1, "a track title finds the album that holds it");
+        assert!(matches!(rows[0], LibraryRow::Album { album: 1, depth: 0 }));
+
+        app.view.library_filter = "someone".to_string();
+        assert_eq!(
+            app.library_rows().len(),
+            3,
+            "the artist finds both albums and the loose track"
+        );
+
+        app.view.library_filter = "b-side".to_string();
+        let rows = app.library_rows();
+        assert_eq!(rows.len(), 1);
+        assert!(matches!(rows[0], LibraryRow::Loose { track: 2, depth: 0 }));
+
+        app.view.library_filter = "nothing".to_string();
+        assert!(app.library_rows().is_empty());
+    }
+
+    #[test]
+    fn the_library_search_opens_directories_to_show_their_matches() {
+        let mut one = track("One", 1, "A");
+        one.directory = PathBuf::from("Crate");
+        let mut two = track("Two", 1, "B");
+        two.directory = PathBuf::from("Crate");
+        let mut three = track("Three", 1, "C");
+        three.directory = PathBuf::from("Other");
+        let mut app = App::new(&egui::Context::default(), true, Vec::new());
+        app.library = Library::from_tracks(vec![one, two, three]);
+
+        let crate_path = app
+            .library
+            .directories()
+            .iter()
+            .find(|directory| directory.name == "Crate")
+            .expect("the directory holding two albums has a row")
+            .path
+            .clone();
+        app.toggle_collapsed_at(&crate_path);
+
+        app.view.library_filter = "two".to_string();
+        let rows = app.library_rows();
+        assert_eq!(rows.len(), 2);
+        assert!(matches!(
+            rows[0],
+            LibraryRow::Directory {
+                ref name,
+                collapsed: false,
+                locked: true,
+                depth: 0,
+                ..
+            } if name == "Crate"
+        ));
+        assert!(matches!(rows[1], LibraryRow::Album { album: 2, depth: 1 }));
+
+        app.view.library_filter = "crate".to_string();
+        assert_eq!(
+            app.library_rows().len(),
+            3,
+            "a matching directory shows everything under it"
+        );
+
+        app.view.library_filter = "other".to_string();
+        let rows = app.library_rows();
+        assert_eq!(
+            rows.len(),
+            1,
+            "a pass-through directory matches by its own name too"
+        );
+        assert!(matches!(rows[0], LibraryRow::Album { album: 1, depth: 0 }));
+
+        app.view.library_filter = "missing".to_string();
+        assert!(
+            app.library_rows().is_empty(),
+            "a directory with no matching contents is pruned"
+        );
+
+        app.view.library_filter.clear();
+        let rows = app.library_rows();
+        assert_eq!(rows.len(), 2, "only the folded directory and Other show");
+        assert!(matches!(
+            rows[0],
+            LibraryRow::Directory {
+                collapsed: true,
+                locked: false,
+                ..
+            }
+        ));
+        assert!(matches!(rows[1], LibraryRow::Album { album: 1, depth: 0 }));
+    }
+
+    #[test]
+    fn the_library_search_keeps_ancestors_and_matching_directory_contents() {
+        let mut top = track("Top Album", 1, "Top Track");
+        top.directory = PathBuf::from("Outer");
+        let mut deep = track("Deep Album", 1, "Deep Track");
+        deep.directory = PathBuf::from("Outer/Inner");
+        let mut loose = track("Outer", 2, "Loose Song");
+        loose.directory = PathBuf::from("Outer");
+        loose.tagged_album = false;
+        let mut app = App::new(&egui::Context::default(), true, Vec::new());
+        app.library = Library::from_tracks(vec![top, deep, loose]);
+
+        app.view.library_filter = "deep".to_string();
+        let rows = app.library_rows();
+        assert_eq!(rows.len(), 2);
+        assert!(matches!(
+            rows[0],
+            LibraryRow::Directory {
+                ref name,
+                collapsed: false,
+                depth: 0,
+                ..
+            } if name == "Outer"
+        ));
+        assert!(
+            matches!(rows[1], LibraryRow::Album { album: 0, depth: 1 }),
+            "the matching album inside the nested directory is kept, with Outer above it"
+        );
+
+        app.view.library_filter = "outer".to_string();
+        let rows = app.library_rows();
+        assert_eq!(
+            rows.len(),
+            4,
+            "a matching directory keeps its albums, loose files and nested albums"
+        );
+        assert!(matches!(rows[0], LibraryRow::Directory { depth: 0, .. }));
+        assert!(matches!(rows[1], LibraryRow::Album { album: 1, depth: 1 }));
+        assert!(matches!(rows[2], LibraryRow::Loose { track: 2, depth: 1 }));
+        assert!(matches!(rows[3], LibraryRow::Album { album: 0, depth: 1 }));
+
+        app.view.library_filter = "missing".to_string();
+        assert!(app.library_rows().is_empty());
+    }
+
+    #[test]
+    fn a_filtered_library_list_is_rebuilt_when_a_library_lands() {
+        let mut app = App::new(&egui::Context::default(), true, Vec::new());
+        app.library = Library::from_tracks(vec![track("One", 1, "Old")]);
+        app.view.library_filter = "someone".to_string();
+        assert_eq!(app.library_rows().len(), 1);
+
+        app.adopt_library(Library::from_tracks(vec![
+            track("One", 1, "Old"),
+            track("Three", 1, "New"),
+        ]));
+        assert_eq!(
+            app.library_rows().len(),
+            2,
+            "the cache belongs to the library that was replaced"
+        );
+    }
+
+    #[test]
+    fn escape_in_the_library_box_clears_only_its_filter() {
+        let mut app = app_with(&[("One", &["Opening"])]);
+        app.open_search();
+        app.view.filter = "open".to_string();
+        app.view.library_filter = "one".to_string();
+
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(900.0, 700.0),
+            )),
+            events: vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }],
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            ui.memory_mut(|memory| {
+                memory.request_focus(egui::Id::unique(LIBRARY_SEARCH_ID));
+            });
+            app.handle_keys(ui.ctx());
+        });
+        output.textures_delta.clear();
+
+        assert!(app.view.library_filter.is_empty());
+        assert!(app.view.searching, "the playlist search stays open");
+        assert_eq!(app.view.filter, "open");
     }
 
     #[test]

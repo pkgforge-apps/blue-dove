@@ -707,8 +707,13 @@ Platform notes:
   the title and **Add All**, and edits `View::library_filter`. `library_rows`
   filters albums (by title, artist or any track), loose files and directories
   as the text changes; while a filter is set the tree stays open so matches
-  inside folded directories show, and a directory whose name matches shows
-  everything under it.
+  inside folded directories show, a directory whose name matches shows
+  everything under it, and the directory arrows are inert so a click cannot
+  set collapse state that would surface when the filter clears. Filtered rows
+  are cached in `View::library_cache` for the current filter, and cleared when
+  a library lands, so painting does not search a large library every frame.
+  Escape clears the library filter while its box has the keyboard, without
+  touching the playlist search.
 - The search box is `View::searching` and `View::filter`, drawn above the
   table by `ui::search_bar`. `Ctrl+F` or `/` opens it and `View::search_focus`
   asks for the keyboard once, so the box does not take it back every frame.
