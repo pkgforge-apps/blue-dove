@@ -58,6 +58,12 @@ directories below follow. Two sources or more each keep a row of their own,
 so their subdirectories never mingle. **Add All** in the Library header
 appends the whole library in that order, untagged files included.
 
+The search box between **Library** and **Add All** filters the album list as
+you type, looking through album titles, artists and track titles, ignoring
+case. A directory that holds a match is shown open while the filter is on, and
+one whose own name matches shows everything under it. Clear the box to see the
+whole library again.
+
 Click an album to select it. Double-click one to make it the playlist.
 Double-click a directory to append everything it holds: its albums in
 playing order, the loose files beside them, and then whatever its
@@ -412,6 +418,9 @@ a twentieth, and the setting is written to the settings file when you let
 go. `Ctrl+Up` and `Ctrl+Down` do the same from the keyboard.
 
 ## Search
+
+The small box in the Library header filters the album list by album, artist
+or track, and keeps every directory along the way open so its matches show.
 
 `Ctrl+F` or `/` opens the search box above the playlist. It looks through
 the title, the artist and the album of every track in the tab, ignoring

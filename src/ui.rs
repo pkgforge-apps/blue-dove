@@ -110,6 +110,9 @@ enum AbxAction {
     Start(Duration),
 }
 
+/// Width of the library search box, in points.
+const LIBRARY_SEARCH_WIDTH: f32 = 90.0;
+
 /// Side of the cover shown beside each album in the library list.
 const ALBUM_ART: f32 = 37.0;
 
@@ -1693,6 +1696,12 @@ impl App {
                     .strong()
                     .color(ui.visuals().weak_text_color()),
             );
+            ui.add(
+                egui::TextEdit::singleline(&mut self.view.library_filter)
+                    .desired_width(LIBRARY_SEARCH_WIDTH)
+                    .hint_text("Search"),
+            )
+            .on_hover_text("Filters the library by title, artist or album");
             let add_all = ui
                 .add_enabled(
                     !self.library.tracks.is_empty(),
@@ -1712,6 +1721,17 @@ impl App {
         ui.add_space(4.0);
 
         let rows = self.library_rows();
+        if rows.is_empty() && !self.view.library_filter.trim().is_empty() {
+            ui.add_space(12.0);
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    egui::RichText::new("Nothing matches that search")
+                        .color(ui.visuals().weak_text_color()),
+                );
+            });
+            return;
+        }
+
         let mut actions = Vec::new();
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -1751,31 +1771,72 @@ impl App {
     /// no row above them: they are what sits beside the directories, not
     /// inside one, and a row naming the directory the user picked would only
     /// indent everything below it.
+    ///
+    /// When the library search box holds text, only the albums, loose files
+    /// and directories that match it are kept.
     fn library_rows(&self) -> Vec<LibraryRow> {
+        let needle = self.view.library_filter.trim().to_lowercase();
+        let filtering = !needle.is_empty();
         let mut rows = Vec::new();
         let root = &self.library.root;
         for &album in &root.albums {
-            rows.push(LibraryRow::Album { album, depth: 0 });
+            if !filtering || self.album_matches(&needle, album) {
+                rows.push(LibraryRow::Album { album, depth: 0 });
+            }
         }
         for &track in &root.loose {
-            rows.push(LibraryRow::Loose { track, depth: 0 });
+            if !filtering || self.track_matches(&needle, track) {
+                rows.push(LibraryRow::Loose { track, depth: 0 });
+            }
         }
         for directory in self.library.directories() {
-            self.push_directory_rows(&mut rows, directory, 0);
+            self.push_directory_rows(&mut rows, directory, 0, &needle, false);
         }
         rows
     }
 
+    /// Whether the album at `index` holds a title, artist or track matching
+    /// `needle`.
+    fn album_matches(&self, needle: &str, index: usize) -> bool {
+        let Some(album) = self.library.albums.get(index) else {
+            return false;
+        };
+        crate::app::matches(needle, &album.title)
+            || crate::app::matches(needle, &album.artist)
+            || album
+                .tracks
+                .iter()
+                .any(|&track| self.track_matches(needle, track))
+    }
+
+    /// Whether the track at `index` matches `needle` by title, artist or
+    /// album.
+    fn track_matches(&self, needle: &str, index: usize) -> bool {
+        self.library.tracks.get(index).is_some_and(|track| {
+            crate::app::matches(needle, &track.title)
+                || crate::app::matches(needle, &track.artist)
+                || crate::app::matches(needle, &track.album)
+        })
+    }
+
     /// Adds `directory` and everything under it to `rows`.
+    ///
+    /// While a library search is active, rows that do not match are left out,
+    /// directories stay open so matches inside them show, and a directory whose
+    /// own name matches shows everything under it.
     fn push_directory_rows(
         &self,
         rows: &mut Vec<LibraryRow>,
         directory: &crate::library::Directory,
         depth: usize,
+        needle: &str,
+        show_all: bool,
     ) {
         if directory.is_empty() {
             return;
         }
+        let filtering = !needle.is_empty();
+        let show_all = show_all || (filtering && crate::app::matches(needle, &directory.name));
 
         // A directory that only leads to one album is not worth a row of its
         // own: the album is shown where the directory would be, at the same
@@ -1784,17 +1845,20 @@ impl App {
         // followed down to it.
         if directory.is_pass_through() {
             for &album in &directory.albums {
-                rows.push(LibraryRow::Album { album, depth });
+                if !filtering || show_all || self.album_matches(needle, album) {
+                    rows.push(LibraryRow::Album { album, depth });
+                }
             }
             for child in &directory.children {
                 if child.is_pass_through() {
-                    self.push_directory_rows(rows, child, depth);
+                    self.push_directory_rows(rows, child, depth, needle, show_all);
                 }
             }
             return;
         }
 
-        let collapsed = self.is_collapsed(directory);
+        let collapsed = !filtering && self.is_collapsed(directory);
+        let start = rows.len();
         rows.push(LibraryRow::Directory {
             path: directory.path.clone(),
             name: directory.name.clone(),
@@ -1805,19 +1869,26 @@ impl App {
             return;
         }
         for &album in &directory.albums {
-            rows.push(LibraryRow::Album {
-                album,
-                depth: depth + 1,
-            });
+            if !filtering || show_all || self.album_matches(needle, album) {
+                rows.push(LibraryRow::Album {
+                    album,
+                    depth: depth + 1,
+                });
+            }
         }
         for &track in &directory.loose {
-            rows.push(LibraryRow::Loose {
-                track,
-                depth: depth + 1,
-            });
+            if !filtering || show_all || self.track_matches(needle, track) {
+                rows.push(LibraryRow::Loose {
+                    track,
+                    depth: depth + 1,
+                });
+            }
         }
         for child in &directory.children {
-            self.push_directory_rows(rows, child, depth + 1);
+            self.push_directory_rows(rows, child, depth + 1, needle, show_all);
+        }
+        if filtering && !show_all && rows.len() == start + 1 {
+            rows.pop();
         }
     }
 
@@ -4045,6 +4116,99 @@ mod layout_tests {
             matches!(rows[1], LibraryRow::Loose { track: 1, depth: 0 }),
             "the loose file follows it, at the same depth"
         );
+    }
+
+    #[test]
+    fn the_library_search_filters_albums_and_loose_tracks() {
+        let mut one = crate::app::tests::track("One", 1, "Opening");
+        one.directory = std::path::PathBuf::new();
+        let mut two = crate::app::tests::track("Two", 1, "Finale");
+        two.directory = std::path::PathBuf::new();
+        let mut loose = crate::app::tests::track("One", 2, "B-side");
+        loose.directory = std::path::PathBuf::new();
+        loose.tagged_album = false;
+        let mut app = crate::app::App::new(&egui::Context::default(), true, Vec::new());
+        app.library = crate::library::Library::from_tracks(vec![one, two, loose]);
+
+        app.view.library_filter = " TWO ".to_string();
+        let rows = app.library_rows();
+        assert_eq!(rows.len(), 1);
+        assert!(matches!(rows[0], LibraryRow::Album { album: 1, depth: 0 }));
+
+        app.view.library_filter = "finale".to_string();
+        let rows = app.library_rows();
+        assert_eq!(rows.len(), 1, "a track title finds the album that holds it");
+        assert!(matches!(rows[0], LibraryRow::Album { album: 1, depth: 0 }));
+
+        app.view.library_filter = "someone".to_string();
+        assert_eq!(
+            app.library_rows().len(),
+            3,
+            "the artist finds both albums and the loose track"
+        );
+
+        app.view.library_filter = "b-side".to_string();
+        let rows = app.library_rows();
+        assert_eq!(rows.len(), 1);
+        assert!(matches!(rows[0], LibraryRow::Loose { track: 2, depth: 0 }));
+
+        app.view.library_filter = "nothing".to_string();
+        assert!(app.library_rows().is_empty());
+    }
+
+    #[test]
+    fn the_library_search_opens_directories_to_show_their_matches() {
+        let mut one = crate::app::tests::track("One", 1, "A");
+        one.directory = std::path::PathBuf::from("Crate");
+        let mut two = crate::app::tests::track("Two", 1, "B");
+        two.directory = std::path::PathBuf::from("Crate");
+        let mut three = crate::app::tests::track("Three", 1, "C");
+        three.directory = std::path::PathBuf::from("Other");
+        let mut app = crate::app::App::new(&egui::Context::default(), true, Vec::new());
+        app.library = crate::library::Library::from_tracks(vec![one, two, three]);
+
+        let crate_path = app
+            .library
+            .directories()
+            .iter()
+            .find(|directory| directory.name == "Crate")
+            .expect("the directory holding two albums has a row")
+            .path
+            .clone();
+        app.toggle_collapsed_at(&crate_path);
+
+        app.view.library_filter = "two".to_string();
+        let rows = app.library_rows();
+        assert_eq!(rows.len(), 2);
+        assert!(matches!(
+            rows[0],
+            LibraryRow::Directory {
+                ref name,
+                collapsed: false,
+                depth: 0,
+                ..
+            } if name == "Crate"
+        ));
+        assert!(matches!(rows[1], LibraryRow::Album { album: 2, depth: 1 }));
+
+        app.view.library_filter = "crate".to_string();
+        assert_eq!(
+            app.library_rows().len(),
+            3,
+            "a matching directory shows everything under it"
+        );
+
+        app.view.library_filter.clear();
+        let rows = app.library_rows();
+        assert_eq!(rows.len(), 2, "only the folded directory and Other show");
+        assert!(matches!(
+            rows[0],
+            LibraryRow::Directory {
+                collapsed: true,
+                ..
+            }
+        ));
+        assert!(matches!(rows[1], LibraryRow::Album { album: 1, depth: 0 }));
     }
 
     #[test]

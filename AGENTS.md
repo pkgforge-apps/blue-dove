@@ -703,6 +703,12 @@ Platform notes:
   a signature to two files rather than to two titles. `Copy Log` puts the
   text on the clipboard, since a signature that cannot be taken out of the
   window cannot be checked.
+- The library search box is always drawn in the Library header, between
+  the title and **Add All**, and edits `View::library_filter`. `library_rows`
+  filters albums (by title, artist or any track), loose files and directories
+  as the text changes; while a filter is set the tree stays open so matches
+  inside folded directories show, and a directory whose name matches shows
+  everything under it.
 - The search box is `View::searching` and `View::filter`, drawn above the
   table by `ui::search_bar`. `Ctrl+F` or `/` opens it and `View::search_focus`
   asks for the keyboard once, so the box does not take it back every frame.

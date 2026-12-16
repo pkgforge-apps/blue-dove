@@ -63,7 +63,8 @@ such as Clementine or Strawberry.
   order.
 - Selects several tracks at once, plays just those, and removes them from
   the playlist with the Delete key. Removing never touches the files.
-- Searches the playlist as you type, and walks the matches with Enter.
+- Filters the album list from a small box in the Library header, and
+  searches the playlist as you type, walking the matches with Enter.
 - Compares two encodes of the same track blind: ten trials, a signed log of
   the result, and the sums of the files to tell them apart.
 - Shrinks into a compact popup of just the art, the controls and a thin

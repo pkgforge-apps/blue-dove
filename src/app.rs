@@ -233,6 +233,8 @@ pub struct View {
     pub album: Option<usize>,
     /// Text of the search box.
     pub filter: String,
+    /// Text of the library search box.
+    pub library_filter: String,
     /// Whether the search box is open.
     pub searching: bool,
     /// Take the keyboard into the search box on the next frame.
@@ -3305,7 +3307,7 @@ fn trim_heap() {}
 /// Whether `text` holds `needle`, which is already in lower case.
 ///
 /// Case is folded on both sides, so a search for `kero` finds `Kero Kero`.
-fn matches(needle: &str, text: &str) -> bool {
+pub(crate) fn matches(needle: &str, text: &str) -> bool {
     text.to_lowercase().contains(needle)
 }
 
