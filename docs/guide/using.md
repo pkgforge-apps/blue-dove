@@ -58,6 +58,13 @@ directories below follow. Two sources or more each keep a row of their own,
 so their subdirectories never mingle. **Add All** in the Library header
 appends the whole library in that order, untagged files included.
 
+The search box between **Library** and **Add All** filters the album list as
+you type, looking through album titles, artists, track titles and directory
+names, ignoring case. A directory that holds a match is shown open while the
+filter is on, and one whose own name matches shows everything under it. Clear
+the box, or press Escape while it has the keyboard, to see the whole library
+again.
+
 Click an album to select it. Double-click one to make it the playlist.
 Double-click a directory to append everything it holds: its albums in
 playing order, the loose files beside them, and then whatever its
@@ -413,6 +420,10 @@ go. `Ctrl+Up` and `Ctrl+Down` do the same from the keyboard.
 
 ## Search
 
+The small box in the Library header filters the album list by album, artist,
+track or directory name, and keeps every directory along the way open so its
+matches show. Escape clears the filter while the box has the keyboard.
+
 `Ctrl+F` or `/` opens the search box above the playlist. It looks through
 the title, the artist and the album of every track in the tab, ignoring
 case, and the table narrows as you type: the first match is selected and
@@ -455,8 +466,10 @@ since what it found belonged to the playlist that was showing.
 | `Delete` | Remove the selected rows from the playlist |
 | `Ctrl+A` | Select every row the table shows |
 
-Shortcuts are ignored while the search box has the keyboard focus, except
-`Escape`, which closes it, and `Down`, which leaves it for the table.
+Shortcuts are ignored while the playlist search box has the keyboard focus,
+except `Escape`, which closes it, and `Down`, which leaves it for the table.
+The Library search box keeps the keyboard for its own text; `Escape` clears
+its filter and leaves the box.
 
 ## Themes
 
