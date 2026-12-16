@@ -13,7 +13,7 @@ permissions: {}
 
 jobs:
   release-plz:
-    uses: pkgforge-apps/.github/.github/workflows/app-release-plz.yml@a3e57eaaf22b1a2c0643363e7f75932750c80cf9
+    uses: pkgforge-apps/.github/.github/workflows/app-release-plz.yml@359a5b48779a5e441f8a9b66da11e94bc3bbb96a
     permissions:
       contents: write
       pull-requests: write
